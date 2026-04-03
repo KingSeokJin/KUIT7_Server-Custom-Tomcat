@@ -42,10 +42,14 @@ public class RequestHandler implements Runnable{
 
             // 1. 헤더를 한 줄씩 읽으면서 Content-Length 값을 찾아내기.
             int contentLength = 0;
+            boolean isLogined = false;
             while (!line.equals("")) {
                 line = br.readLine();
                 if (line.startsWith("Content-Length")) {
                     contentLength = Integer.parseInt(line.split(": ")[1]);
+                }
+                if (line.startsWith("Cookie") && line.contains("logined=true")) {
+                    isLogined = true;
                 }
             }
 
@@ -70,6 +74,39 @@ public class RequestHandler implements Runnable{
                 // 3. 저장이 완료되면 클라이언트를 메인 화면으로 Redirect.
                 response302Header(dos, "/index.html");
                 return; // 여기서 return을 해야 아래의 파일 읽는 로직으로 넘어가지 않음
+            }
+
+            // 로그인 로직 (요구사항 5)
+            if (method.equals("POST") && url.equals("/user/login")) {
+                String body = IOUtils.readData(br, contentLength);
+                Map<String, String> params = HttpRequestUtils.parseQueryParameter(body);
+
+                // 저장소에서 유저 찾기
+                User user = MemoryUserRepository.getInstance().findUserById(params.get("userId"));
+
+                // 유저가 존재하고 비밀번호가 일치하면 로그인 성공
+                if (user != null && user.getPassword().equals(params.get("password"))) {
+                    log.log(Level.INFO, "로그인 성공! 유저: " + user.getName());
+                    // 로그인 성공 시 브라우저에게 쿠키(logined=true)를 발급하며 메인으로 리다이렉.
+                    response302HeaderWithCookie(dos, "/index.html", "logined=true");
+                } else {
+                    log.log(Level.INFO, "로그인 실패!");
+                    // 실패 시 로그인 실패 화면으로 튕겨냅니다.
+                    response302Header(dos, "/user/login_failed.html");
+                }
+                return;
+            }
+
+            // User List 접근 권한 확인 로직 (요구사항 6)
+            if (url.equals("/user/userList")) {
+                if (isLogined) {
+                    // 쿠키가 있으면 파일 경로를 /user/list.html로 바꿔서 아래 파일 읽기로 넘깁니다.
+                    url = "/user/list.html";
+                } else {
+                    // 쿠키가 없으면 로그인 페이지로 쫓아냅니다.
+                    response302Header(dos, "/user/login.html");
+                    return;
+                }
             }
 
             if (url.equals("/")) {
@@ -110,6 +147,18 @@ public class RequestHandler implements Runnable{
         try {
             dos.writeBytes("HTTP/1.1 302 Found \r\n"); // 302 Found: 주소가 임시로 변경됨!
             dos.writeBytes("Location: " + location + "\r\n"); // Location: 이쪽으로 다시 요청해봐!
+            dos.writeBytes("\r\n");
+        } catch (IOException e) {
+            log.log(Level.SEVERE, e.getMessage());
+        }
+    }
+
+    // 쿠키를 세팅하는 302 Redirect 메서드 추가
+    private void response302HeaderWithCookie(DataOutputStream dos, String location, String cookie) {
+        try {
+            dos.writeBytes("HTTP/1.1 302 Found \r\n");
+            dos.writeBytes("Location: " + location + "\r\n");
+            dos.writeBytes("Set-Cookie: " + cookie + "; Path=/\r\n"); // 쿠키 발급
             dos.writeBytes("\r\n");
         } catch (IOException e) {
             log.log(Level.SEVERE, e.getMessage());
